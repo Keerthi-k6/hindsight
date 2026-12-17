@@ -21,7 +21,7 @@ Conflict detection is deterministic and explainable (no LLM): scope index lookup
 - **Review conditions** — "revisit when" free text (for example "after the Q3 load test") plus an optional review date. A decision past its review date is flagged "review due" in the panel and the admin table, marked `stale: true` for agents, and the check-conflicts guidance tells an agent to confirm the decision still holds.
 - **Prefill from the issue** — the panel's record form starts from the issue's summary and description, so recording a decision from a ticket is a review-and-save, not a blank form.
 - **Guards** — a decision can name the files or identifiers it protects. They are matched against the file paths an agent passes to `check-conflicts`.
-- **Scope inheritance** — a decision on `payments` also applies to `payments/checkout`, and `list-decisions` on a scope also returns decisions recorded on its parent scopes.
+- **Scope inheritance** — a decision on `data/lake` also applies to `data/lake/access`, and `list-decisions` on a scope also returns decisions recorded on its parent scopes.
 - **Rejected options are matched** — a ticket that proposes an option a decision already rejected is flagged, citing why it lost.
 
 `check-conflicts` returns a structured `verdict` (`clear`, `review` or `block`) and `nextActions`, so an agent can decide whether to proceed, confirm with the owner or stop. Callers pass `filePaths`, `scope`, a change description or an issue key; `scope` and the change description are optional when `filePaths` is given.
