@@ -3,8 +3,11 @@ import {
   decisionNumber,
   evaluateAll,
   markSuperseded,
+  matchGuards,
   matchesQuery,
   normalizeScope,
+  scopeChain,
+  scopesForPaths,
 } from './match.js';
 
 // Forge KVS keys only allow letters, digits and : . _ - # (plus whitespace), so
@@ -56,7 +59,20 @@ export function createEngine(store, { now = () => new Date().toISOString() } = {
     return persistNew(input);
   }
 
-  async function supersedeDecision({ decisionId, newTitle, newRationale, reason, owner, evidence, keywords, scope }) {
+  async function supersedeDecision({
+    decisionId,
+    newTitle,
+    newRationale,
+    reason,
+    owner,
+    evidence,
+    keywords,
+    scope,
+    alternatives,
+    reviewWhen,
+    reviewBy,
+    guards,
+  }) {
     const old = await getDecision(decisionId);
     if (!old) throw new Error(`Decision ${decisionId} was not found.`);
     if (!String(reason ?? '').trim()) throw new Error('A reason is required to supersede a decision.');
@@ -71,6 +87,11 @@ export function createEngine(store, { now = () => new Date().toISOString() } = {
       rationale: newRationale,
       evidence,
       keywords,
+      alternatives,
+      reviewWhen,
+      reviewBy,
+      // The replacement protects the same files unless told otherwise.
+      guards: guards === undefined || guards === '' ? old.guards : guards,
       supersedes: old.id,
       supersedeReason: String(reason).trim(),
     });
@@ -95,16 +116,36 @@ export function createEngine(store, { now = () => new Date().toISOString() } = {
    * @param {{scope?: string, status?: 'active'|'superseded'|'all', query?: string}} filter
    */
   async function listDecisions({ scope, status = 'active', query } = {}) {
-    const base = scope && normalizeScope(scope) ? await listForScope(scope) : await listAll();
+    const base = scope && normalizeScope(scope) ? await listForScopeChain(scope) : await listAll();
     return base
       .filter((d) => status === 'all' || d.status === status)
       .filter((d) => matchesQuery(d, query));
   }
 
-  /** Conflict check: scope index -> active decisions -> deterministic verdicts. */
-  async function checkConflicts({ scope, text }) {
-    const decisions = await listForScope(scope);
-    return evaluateAll(decisions, text, scope);
+  /** Decisions for a scope and every parent scope (payments governs payments/checkout). */
+  async function listForScopeChain(scope) {
+    const lists = await Promise.all(scopeChain(scope).map((s) => listForScope(s)));
+    const byId = new Map();
+    for (const d of lists.flat()) byId.set(d.id, d);
+    return [...byId.values()].sort((a, b) => decisionNumber(a.id) - decisionNumber(b.id));
+  }
+
+  /**
+   * Conflict check. Scope mode: the scope's index and its parents. With file
+   * paths it also pulls in decisions whose scope appears in a path or whose
+   * guards match, even when the scope is vague or missing.
+   */
+  async function checkConflicts({ scope, text, filePaths = [] }) {
+    const chain = scopeChain(scope);
+    if (filePaths.length === 0) {
+      return { ...evaluateAll(await listForScopeChain(scope), text, scope), appliedScopes: chain };
+    }
+    const all = await listAll();
+    const pathScopes = scopesForPaths(filePaths, [...new Set(all.map((d) => d.scope))]);
+    const wanted = new Set([...chain, ...pathScopes]);
+    const decisions = all.filter((d) => wanted.has(d.scope) || matchGuards(d, { paths: filePaths, text }).length > 0);
+    const appliedScopes = [...new Set([...chain, ...pathScopes])];
+    return { ...evaluateAll(decisions, text, scope, { filePaths }), appliedScopes };
   }
 
   /**

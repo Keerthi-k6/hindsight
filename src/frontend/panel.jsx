@@ -88,6 +88,7 @@ function DecisionDetails({ decision }) {
           ))}
         </Stack>
       )}
+      {decision.guards?.length > 0 && <Text>{`Guards: ${decision.guards.join(', ')}`}</Text>}
       <EvidenceLinks evidence={decision.evidence} />
     </Stack>
   );
@@ -102,6 +103,12 @@ function ConflictCard({ entry, onSupersede }) {
           <Lozenge appearance={CONFIDENCE_APPEARANCE[verdict.confidence] ?? 'information'} isBold>
             {`${verdict.confidence} confidence`}
           </Lozenge>
+          {verdict.matchedOn === 'path' && (
+            <Lozenge appearance="danger" isBold>guarded file</Lozenge>
+          )}
+          {verdict.matchedOn === 'rejected-alternative' && (
+            <Lozenge appearance="warning" isBold>rejected option</Lozenge>
+          )}
           <Text>Possible conflict</Text>
         </Inline>
         <Text>{verdict.explanation}</Text>
@@ -163,6 +170,7 @@ function RecordForm({ scope, accountId, issue, onDone, onCancel }) {
       ownerName: values.ownerName,
       keywords: values.keywords,
       alternatives: values.alternatives,
+      guards: values.guards,
       reviewWhen: values.reviewWhen,
       reviewBy: values.reviewBy,
       evidence,
@@ -211,6 +219,8 @@ function RecordForm({ scope, accountId, issue, onDone, onCancel }) {
           <Textfield {...register('keywords')} placeholder="checkout, retry, circuit breaker" />
           <Label labelFor={getFieldId('alternatives')}>Rejected alternatives (one per line: option — why rejected)</Label>
           <TextArea {...register('alternatives')} placeholder={'Circuit breaker alone — did not cover gateway blips\nQueue and retry — adds stale-order risk'} />
+          <Label labelFor={getFieldId('guards')}>Guards: files or names this decision protects (one per line)</Label>
+          <TextArea {...register('guards')} placeholder={'src/payments/retry/**\nRetryPolicy'} />
           <Label labelFor={getFieldId('reviewWhen')}>Revisit when (optional condition)</Label>
           <Textfield {...register('reviewWhen')} placeholder="after the Q3 audit, or when traffic exceeds 5k req/s" />
           <Label labelFor={getFieldId('reviewBy')}>Review by (optional date, YYYY-MM-DD)</Label>

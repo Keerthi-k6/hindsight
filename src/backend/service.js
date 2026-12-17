@@ -7,9 +7,11 @@ import {
   evidenceFromFlat,
   freshness,
   normalizeScope,
+  parsePathList,
   reviewWhenPhrase,
   sanitizeEvidence,
   summarizeDecision,
+  verdictAndNextActions,
 } from './match.js';
 import { SEED_DECISIONS } from './seed-data.js';
 import { forgeStore } from './store.js';
@@ -112,9 +114,13 @@ function flattenEntry({ decision, verdict }) {
     rationale: decision.rationale,
     evidence: decision.evidence,
     alternatives: decision.alternatives ?? [],
+    guards: decision.guards ?? [],
     confidence: verdict.confidence,
+    matchedOn: verdict.matchedOn,
     matchedKeywords: verdict.matchedKeywords,
     explanation: verdict.explanation,
+    ...(verdict.guard ? { guard: verdict.guard } : {}),
+    ...(verdict.deadOption ? { rejectedOption: verdict.deadOption } : {}),
     ...(review ? { reviewWhen: decision.reviewWhen } : {}),
     ...(decision.reviewBy ? { reviewBy: decision.reviewBy } : {}),
     ...(freshness(decision) === 'stale' ? { stale: true } : {}),
@@ -122,8 +128,8 @@ function flattenEntry({ decision, verdict }) {
 }
 
 /** Core conflict check used by resolvers, actions and the trigger. */
-export async function runConflictCheck({ scope, text }) {
-  const result = await engine.checkConflicts({ scope, text });
+export async function runConflictCheck({ scope, text, filePaths = [] }) {
+  const result = await engine.checkConflicts({ scope, text, filePaths });
   return result;
 }
 
@@ -150,6 +156,7 @@ export async function recordDecision({ context, payload }) {
     evidence: evidenceFromPayload(payload),
     keywords: payload?.keywords,
     alternatives: payload?.alternatives,
+    guards: payload?.guards,
     reviewWhen: payload?.reviewWhen,
     reviewBy: payload?.reviewBy,
   });
@@ -168,6 +175,7 @@ export async function supersedeDecision({ context, payload }) {
     evidence: evidenceFromPayload(payload),
     keywords: payload?.keywords,
     alternatives: payload?.alternatives,
+    guards: payload?.guards,
     reviewWhen: payload?.reviewWhen,
     reviewBy: payload?.reviewBy,
   });
@@ -247,6 +255,7 @@ export async function actionListDecisions({ payload }) {
       rationale: d.rationale,
       evidence: d.evidence,
       alternatives: d.alternatives ?? [],
+      guards: d.guards ?? [],
       ...(d.reviewWhen ? { reviewWhen: d.reviewWhen } : {}),
       ...(d.reviewBy ? { reviewBy: d.reviewBy } : {}),
       ...(freshness(d) === 'stale' ? { stale: true } : {}),
@@ -258,6 +267,7 @@ export async function actionListDecisions({ payload }) {
 
 export async function actionCheckConflicts({ payload }) {
   const scope = normalizeScope(payload?.scope);
+  const filePaths = parsePathList(payload?.filePaths);
   let text = String(payload?.changeDescription ?? '');
   let issueNote;
   if (payload?.issueKey) {
@@ -268,9 +278,11 @@ export async function actionCheckConflicts({ payload }) {
       issueNote = `Issue ${payload.issueKey} could not be read (${err.message}); only the change description was checked.`;
     }
   }
-  if (!scope) throw new Error('A scope is required, for example payments/checkout.');
-  if (!text.trim()) throw new Error('Provide changeDescription (or a readable issueKey) to check.');
-  const result = await runConflictCheck({ scope, text });
+  if (!scope && filePaths.length === 0) throw new Error('Provide a scope (for example payments/checkout) or filePaths.');
+  if (!text.trim() && filePaths.length === 0) throw new Error('Provide changeDescription, filePaths or a readable issueKey to check.');
+  // File names carry signal too ("retry.ts"), so they are scored with the description.
+  const scoredText = filePaths.length > 0 ? `${text}\n${filePaths.join(' ')}` : text;
+  const result = await runConflictCheck({ scope, text: scoredText, filePaths });
   const conflicts = result.conflicts.map(flattenEntry);
   const others = result.others.map(flattenEntry);
   let guidance;
@@ -284,17 +296,22 @@ export async function actionCheckConflicts({ payload }) {
     }
   } else guidance = 'No conflicts detected. The change can proceed; mention the listed decisions as context if relevant.';
   // History matters to an agent: a clean check can simply mean the guard was replaced.
-  const history = supersededHistory(await engine.listForScope(scope));
+  const history = scope ? supersededHistory(await engine.listForScope(scope)) : [];
   if (history.length > 0 && conflicts.length === 0) {
     guidance += ` Note: ${history.length} earlier decision${history.length === 1 ? ' was' : 's were'} superseded in this scope (${history.map((h) => h.decisionId).join(', ')}). Check that the replacement still covers their rationale.`;
   }
+  const { verdict, nextActions } = verdictAndNextActions(conflicts, others, scope);
   return {
     ok: true,
     scope,
+    verdict,
+    nextActions,
     hasDecisions: result.hasDecisions,
     hasConflicts: conflicts.length > 0,
     message: result.message,
     guidance,
+    appliedScopes: result.appliedScopes ?? [],
+    ...(filePaths.length > 0 ? { filePathsChecked: filePaths } : {}),
     conflicts,
     otherActiveDecisions: others,
     supersededInScope: history,

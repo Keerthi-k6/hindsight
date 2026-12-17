@@ -20,7 +20,7 @@ new features without extra setup.
 | 1 | The problem | 0:00–0:30 | Slide or board with old tickets | "Six months ago your team decided something for a reason. Today that reason lives in a Slack thread nobody can find. Someone proposes the exact change that caused an outage — and nothing warns them." |
 | 2 | Record a decision | 0:30–1:15 | Jira issue, Hindsight panel | Open KAN-4 (component `payments/checkout`). Show the record form prefilled from the issue. Point out rejected alternatives and the review date fields while filling them. Save. |
 | 3 | The moment of conflict | 1:15–2:00 | Same issue | The panel shows a high-confidence conflict: DEC-1, Maria Chen, INC-17 rationale, evidence links, and the "review due" flag. Read the explanation text out loud. |
-| 4 | The agent sees it too | 2:00–3:00 | Terminal, Claude Code | `claude mcp add --transport http hindsight https://mcp.atlassian.com/forge/<uuid>` (one line, can be pre-run). Prompt: "I want to remove the retry policy from checkout." Show the tool call and the answer citing DEC-1, owner, rationale, rejected alternatives, review status. Note the agent refuses to proceed silently. |
+| 4 | The agent sees it too | 2:00–3:00 | Terminal, Claude Code | `claude mcp add --transport http hindsight https://mcp.atlassian.com/forge/<uuid>` (one line, can be pre-run). Prompt: "I want to remove the retry policy from checkout." Show the tool call, this time passing the file paths it is about to change, and the block verdict with next actions, citing DEC-1, owner, rationale, rejected alternatives, review status. Note the agent refuses to proceed silently. Then a ticket that proposes a rejected alternative is flagged with the reason it lost. |
 | 5 | Negative control | 3:00–3:30 | Terminal | Same prompt with scope `search`: "No decisions on file for this scope." One line on why scoping matters. |
 | 6 | Supersede, keep history | 3:30–4:15 | Panel + admin page | Supersede DEC-1: "0 retries on checkout, rely on circuit breaker", reason "Retry storm postmortem". Show DEC-1 greyed as history with supersededBy, DEC-4 active. Admin table shows the Review column and superseded rows. |
 | 7 | Close | 4:15–4:30 | Admin page or install link | "Hindsight: know why, before you change it. Install, record your first decision, and your team stops relitigating its own history." |
@@ -50,9 +50,12 @@ Hindsight is decision memory for Jira:
   panel surfaces any active decision it conflicts with, at a confidence level,
   with a plain-English explanation and the owner to talk to.
 - **Answer agents**: the same checks are exposed as an Atlassian MCP server, so
-  Claude (or any MCP client) flags a conflicting change before writing code. In
-  our test the agent refused to supersede a decision without agreement — the
-  guardrail comes from the app, the judgment stays with the team.
+  Claude (or any MCP client) flags a conflicting change before writing code. The
+  agent passes the file paths it is about to change and gets back a block
+  verdict with next actions. A ticket that proposes an alternative the team
+  already rejected is flagged too, with the reason it lost. In our test the
+  agent refused to supersede a decision without agreement — the guardrail comes
+  from the app, the judgment stays with the team.
 - **Supersede, never delete**: replacing a decision keeps the old one as
   history, so the replacement can be traced to its reason ("retry storm
   postmortem"), and decisions past their review date are flagged for a
@@ -112,8 +115,6 @@ superseded history surfaced so a clean check never hides a replaced guard.
 
 - Read the linked evidence's live state (issue status, reopened incidents) to
   flag decisions whose support has changed.
-- Scope inheritance, so a decision on `payments` also governs
-  `payments/checkout`.
 - Surface conflicts as an issue comment, not just the panel.
 
 ## Open items before submitting

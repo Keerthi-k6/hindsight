@@ -300,6 +300,159 @@ export function relevanceLevel(overlap) {
   return 'weak';
 }
 
+// ---------------------------------------------------------------------------
+// Scope inheritance, file guards and rejected options
+// ---------------------------------------------------------------------------
+
+/** "payments/checkout" -> ["payments/checkout", "payments"]: a parent scope also governs its children. */
+export function scopeChain(scope) {
+  const parts = normalizeScope(scope)
+    .split('/')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const chain = [];
+  for (let i = parts.length; i > 0; i -= 1) chain.push(parts.slice(0, i).join('/'));
+  return chain;
+}
+
+function splitList(input) {
+  return Array.isArray(input) ? input : String(input ?? '').split(/[\n,;]/);
+}
+
+function normalizePath(p) {
+  return String(p ?? '')
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\.\//, '')
+    .toLowerCase();
+}
+
+/** File paths from an agent: newline, comma or semicolon separated (or an array). */
+export function parsePathList(input) {
+  const out = [];
+  for (const p of splitList(input)) {
+    const v = String(p).trim().replace(/\\/g, '/').replace(/^\.\//, '');
+    if (v && !out.includes(v)) out.push(v);
+  }
+  return out.slice(0, 50);
+}
+
+/** Guards: path globs or identifiers a decision protects. Max 10, 120 chars each. */
+export function parseGuards(input) {
+  const out = [];
+  for (const g of splitList(input)) {
+    const v = String(g).trim().replace(/\\/g, '/').slice(0, 120);
+    if (v && !out.includes(v)) out.push(v);
+  }
+  return out.slice(0, 10);
+}
+
+function escapeRegExp(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** Glob -> regular expression source: ** any depth, * within a segment, ? one character. */
+function globSource(pattern) {
+  let out = '';
+  for (let i = 0; i < pattern.length; i += 1) {
+    const c = pattern[i];
+    if (c === '*') {
+      if (pattern[i + 1] === '*') {
+        i += 1;
+        if (pattern[i + 1] === '/') {
+          i += 1;
+          out += '(?:.*/)?';
+        } else out += '.*';
+      } else out += '[^/]*';
+    } else if (c === '?') out += '[^/]';
+    else out += escapeRegExp(c);
+  }
+  return out;
+}
+
+/**
+ * Which of a decision's guards does this change hit?
+ *   pattern with "/"            path glob, matched at a segment boundary (relative or absolute paths)
+ *   pattern with * or ? only    glob on the file name
+ *   plain identifier            a path segment or file name (extension ignored), or a whole word in the change text
+ * Returns [{pattern, target}]; empty when the decision has no guards.
+ */
+export function matchGuards(decision, { paths = [], text = '' } = {}) {
+  const guards = decision.guards ?? [];
+  if (guards.length === 0) return [];
+  const entries = paths.map((orig) => ({ orig, norm: normalizePath(orig) }));
+  const bare = (name) => name.replace(/\.[^.]+$/, '');
+  const hits = [];
+  for (const raw of guards) {
+    const g = normalizePath(raw);
+    if (!g) continue;
+    let target = null;
+    if (g.includes('/')) {
+      const re = new RegExp(`(?:^|/)${globSource(g.replace(/^\//, ''))}$`);
+      target = entries.find((e) => re.test(e.norm))?.orig ?? null;
+    } else if (/[*?]/.test(g)) {
+      const re = new RegExp(`^${globSource(g)}$`);
+      target = entries.find((e) => re.test(e.norm.split('/').pop()))?.orig ?? null;
+    } else {
+      target = entries.find((e) => e.norm.split('/').some((seg) => seg === g || bare(seg) === g))?.orig ?? null;
+      if (!target && new RegExp(`\\b${escapeRegExp(g)}\\b`, 'i').test(String(text))) target = 'the change description';
+    }
+    if (target) hits.push({ pattern: raw, target });
+  }
+  return hits;
+}
+
+/** Known scopes whose "/"-segments appear contiguously (extension stripped) in one of the paths. */
+export function scopesForPaths(paths, scopes) {
+  const segs = paths.map((p) =>
+    normalizePath(p)
+      .split('/')
+      .map((s) => s.replace(/\.[^.]+$/, ''))
+      .filter(Boolean),
+  );
+  const out = [];
+  for (const scope of scopes) {
+    const want = normalizeScope(scope).split('/').filter(Boolean);
+    if (want.length === 0) continue;
+    const hit = segs.some((s) => {
+      for (let i = 0; i + want.length <= s.length; i += 1) {
+        if (want.every((w, j) => s[i + j] === w)) return true;
+      }
+      return false;
+    });
+    if (hit && !out.includes(normalizeScope(scope))) out.push(normalizeScope(scope));
+  }
+  return out;
+}
+
+/**
+ * Rejected options that the text proposes. An option matches when all of its
+ * significant title tokens occur (stemmed) in the text.
+ */
+export function matchRejectedAlternatives(decision, text) {
+  const alternatives = decision.alternatives ?? [];
+  if (alternatives.length === 0) return [];
+  const tokens = tokenize(text);
+  const stemmed = tokens.map(stem);
+  const hits = [];
+  for (const alt of alternatives) {
+    const terms = titleTokens(alt.option);
+    if (terms.length === 0) continue;
+    const positions = [];
+    let all = true;
+    for (const t of terms) {
+      const found = findPhrase(stemmed, t);
+      if (found.length === 0) {
+        all = false;
+        break;
+      }
+      positions.push(...found);
+    }
+    if (all) hits.push({ option: alt.option, reason: alt.reason, positions, tokens });
+  }
+  return hits;
+}
+
 const CONFIDENCE_TABLE = {
   strong: { opposing: 'high', neutral: 'medium', aligned: null },
   partial: { opposing: 'medium', neutral: 'low', aligned: null },
@@ -350,8 +503,16 @@ function subjectPhrase(terms, fallback) {
  * Templated, human-readable explanation. Never free-form: the same inputs
  * always produce the same string.
  */
-export function buildExplanation({ decision, conflicts, confidence, relation, stance, matchedKeywords }) {
+export function buildExplanation({ decision, conflicts, confidence, relation, stance, matchedKeywords, guard = null, deadOption = null }) {
   const cite = `${decision.id} ('${decision.title}', ${ownerShortName(decision.owner)}, ${formatMonthYear(decision.createdAt)})`;
+  const owner = ownerShortName(decision.owner);
+  if (guard) {
+    return `This change touches ${guard.target}, which is guarded by active decision ${cite}. Matched guard: ${guard.pattern}. Confidence: high. Talk to ${owner} or supersede the decision before proceeding.`;
+  }
+  if (deadOption) {
+    const why = deadOption.reason ? `: ${deadOption.reason}` : '';
+    return `This issue proposes ${deadOption.option}, which was considered and rejected in active decision ${cite}${why}. Confidence: ${confidence}. Talk to ${owner} or supersede the decision before proceeding.`;
+  }
   const terms = matchedKeywords.length > 0 ? matchedKeywords.join(', ') : 'none';
   if (conflicts) {
     const action = STANCE_PHRASE[stance.stance] ?? 'touching';
@@ -375,16 +536,38 @@ export function buildExplanation({ decision, conflicts, confidence, relation, st
  * Evaluate one decision against one piece of issue text.
  * @returns {{decisionId, conflicts, confidence, matchedKeywords, direction, relevance, explanation}}
  */
-export function evaluateDecision(decision, text) {
+export function evaluateDecision(decision, text, ctx = {}) {
   const overlap = scoreOverlap(decision, text);
   const relevance = relevanceLevel(overlap);
   const matchedKeywords = [...new Set([...overlap.matchedKeywords, ...overlap.matchedTitleTerms])];
   const stance = classifyIssueStance(overlap.tokens, overlap.positions);
-  const relation = relevance === 'none' ? 'neutral' : directionRelation(decisionStance(decision.title), stance.stance);
+  let relation = relevance === 'none' ? 'neutral' : directionRelation(decisionStance(decision.title), stance.stance);
 
   let confidence = relevance === 'none' ? null : (CONFIDENCE_TABLE[relevance]?.[relation] ?? null);
   // A "weak" overlap only counts when the matched term is part of the title.
   if (relevance === 'weak' && overlap.matchedTitleTerms.length === 0) confidence = null;
+
+  // A guarded file is the most precise signal there is, whatever the words say.
+  const guard = matchGuards(decision, { paths: ctx.filePaths ?? [], text })[0] ?? null;
+
+  // Proposing an option the decision already rejected. Removing or keeping it is not a re-proposal.
+  let deadOption = null;
+  let deadConfidence = null;
+  for (const hit of matchRejectedAlternatives(decision, text)) {
+    const s = classifyIssueStance(hit.tokens, hit.positions);
+    if (!['add', 'change', 'neutral'].includes(s.stance)) continue;
+    deadOption = { option: hit.option, reason: hit.reason };
+    deadConfidence = s.stance === 'neutral' ? 'medium' : 'high';
+    break;
+  }
+
+  if (guard) {
+    confidence = 'high';
+    relation = 'opposing';
+  } else if (deadOption && (confidence === null || CONFIDENCE_RANK[deadConfidence] > CONFIDENCE_RANK[confidence])) {
+    confidence = deadConfidence;
+    if (deadConfidence === 'high') relation = 'opposing';
+  }
 
   const conflicts = confidence !== null;
   const explanation = buildExplanation({
@@ -394,6 +577,8 @@ export function evaluateDecision(decision, text) {
     relation,
     stance,
     matchedKeywords,
+    guard,
+    deadOption: guard ? null : deadOption,
   });
 
   return {
@@ -403,6 +588,9 @@ export function evaluateDecision(decision, text) {
     matchedKeywords,
     direction: { issue: stance.stance, verb: stance.verb, relation },
     relevance,
+    matchedOn: guard ? 'path' : deadOption ? 'rejected-alternative' : 'keyword',
+    guard,
+    deadOption: guard ? null : deadOption,
     explanation,
   };
 }
@@ -426,7 +614,7 @@ export function decisionNumber(id) {
  * Evaluate all given decisions for an issue. Only active decisions are
  * considered; an empty set yields the "no decisions on file" trust message.
  */
-export function evaluateAll(decisions, text, scope) {
+export function evaluateAll(decisions, text, scope, ctx = {}) {
   const active = decisions.filter((d) => d.status === 'active');
   if (active.length === 0) {
     return {
@@ -434,11 +622,11 @@ export function evaluateAll(decisions, text, scope) {
       hasDecisions: false,
       conflicts: [],
       others: [],
-      message: 'No decisions on file for this scope.',
+      message: ctx.filePaths?.length ? 'No decisions on file for this scope or these files.' : 'No decisions on file for this scope.',
     };
   }
   const entries = active
-    .map((decision) => ({ decision, verdict: evaluateDecision(decision, text) }))
+    .map((decision) => ({ decision, verdict: evaluateDecision(decision, text, ctx) }))
     .sort(compareVerdicts);
   const conflicts = entries.filter((e) => e.verdict.conflicts);
   const others = entries.filter((e) => !e.verdict.conflicts);
@@ -569,6 +757,7 @@ export function buildDecisionRecord(input, id, now) {
     supersedes: input.supersedes ?? null,
     supersedeReason: input.supersedeReason ?? null,
     alternatives: parseAlternatives(input.alternatives),
+    guards: parseGuards(input.guards),
     reviewWhen: sanitizeReviewWhen(input.reviewWhen),
     reviewBy: sanitizeReviewByDate(input.reviewBy),
   };
@@ -600,7 +789,54 @@ export function summarizeDecision(decision) {
     decision.reviewWhen || decision.reviewBy
       ? `. Review when: ${decision.reviewWhen || decision.reviewBy}${decision.reviewBy ? ` (date ${decision.reviewBy})` : ''}`
       : '';
-  return `${decision.id} [${status}] '${decision.title}' - scope ${decision.scope}, owner ${decision.owner?.displayName}, ${formatMonthYear(decision.createdAt)}. Rationale: ${decision.rationale || 'not recorded'}${alts ? `. Rejected: ${alts}` : ''}${evidence ? `. Evidence: ${evidence}` : ''}${review}.`;
+  const guards = (decision.guards ?? []).join(', ');
+  return `${decision.id} [${status}] '${decision.title}' - scope ${decision.scope}, owner ${decision.owner?.displayName}, ${formatMonthYear(decision.createdAt)}. Rationale: ${decision.rationale || 'not recorded'}${alts ? `. Rejected: ${alts}` : ''}${guards ? `. Guards: ${guards}` : ''}${evidence ? `. Evidence: ${evidence}` : ''}${review}.`;
+}
+
+/**
+ * Machine-readable summary of a conflict check for agents.
+ *   block   at least one high-confidence conflict: stop and ask the owner
+ *   review  lower-confidence overlap: tell the user and confirm
+ *   clear   nothing to flag
+ * Inputs are the flattened entries the actions return ({decisionId, owner, confidence}).
+ */
+export function verdictAndNextActions(flatConflicts, flatOthers, scope) {
+  const top = flatConflicts[0];
+  if (flatConflicts.some((c) => c.confidence === 'high')) {
+    return {
+      verdict: 'block',
+      nextActions: [
+        {
+          action: 'stop-and-ask-owner',
+          decisionId: top.decisionId,
+          owner: top.owner,
+          detail: `Do not proceed silently. Raise this with ${top.owner} and show them ${top.decisionId}.`,
+        },
+        { tool: 'list-decisions', args: { scope }, when: 'you need the full rationale and rejected alternatives' },
+        {
+          tool: 'supersede-decision',
+          args: { decisionId: top.decisionId },
+          requires: 'owner agreement and a written reason',
+          when: 'only if the change is intended',
+        },
+      ],
+    };
+  }
+  if (flatConflicts.length > 0) {
+    return {
+      verdict: 'review',
+      nextActions: [
+        {
+          action: 'tell-the-user',
+          decisionId: top.decisionId,
+          owner: top.owner,
+          detail: `Possible overlap with ${top.decisionId}. Mention it and confirm with the user before proceeding.`,
+        },
+        { tool: 'list-decisions', args: { scope }, when: 'you need the full rationale' },
+      ],
+    };
+  }
+  return { verdict: 'clear', nextActions: [] };
 }
 
 // ---------------------------------------------------------------------------

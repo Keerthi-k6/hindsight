@@ -105,7 +105,7 @@ describe('decision lifecycle', () => {
       keywords: 'checkout, retry',
     });
     assert.deepEqual(Object.keys(d).sort(), [
-      'alternatives', 'createdAt', 'evidence', 'id', 'keywords', 'owner', 'rationale',
+      'alternatives', 'createdAt', 'evidence', 'guards', 'id', 'keywords', 'owner', 'rationale',
       'reviewBy', 'reviewWhen', 'scope', 'status', 'supersedeReason',
       'supersededAt', 'supersededBy', 'supersedes', 'title',
     ]);

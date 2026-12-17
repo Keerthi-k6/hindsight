@@ -19,9 +19,7 @@ modules:
       name: List decisions
       function: listDecisionsFn
       actionVerb: GET
-      description: Find recorded team decisions. Filter by scope (for example
-        payments/checkout), status and a free-text query. Returns owners,
-        rationale and evidence links.
+      description: "Call when the user asks why something is the way it is, or before you question or remove an unusual design. Returns owners, rationale, rejected alternatives and evidence. A scope also returns decisions on its parent scopes."
       inputs:
         scope:
           title: Scope
@@ -44,22 +42,23 @@ modules:
       name: Check conflicts
       function: checkConflictsFn
       actionVerb: GET
-      description: Check a proposed change against active decisions in a scope.
-        Returns any conflicting decisions with owner, rationale, evidence and an
-        explanation.
+      description: "Call BEFORE you edit, delete, refactor or add code or config, and before you commit or open a PR. Returns a verdict (clear, review or block) with owner and reason. Read-only, cheap, repeatable. Skipping risks reverting a decision. Pass filePaths."
       inputs:
         scope:
           title: Scope
           type: string
-          required: true
-          description: Component or policy area the change affects, for example
-            payments/checkout.
+          required: false
+          description: "Component or policy area the change affects, for example payments/checkout. Optional when filePaths is given. A decision on a parent scope such as payments also applies to payments/checkout."
         changeDescription:
           title: Change description
           type: string
-          required: true
-          description: Plain-language description of the proposed change, for example
-            "remove the retry policy from checkout".
+          required: false
+          description: "Plain-language description of the change, for example remove the retry policy from checkout. Optional when filePaths is given."
+        filePaths:
+          title: File paths
+          type: string
+          required: false
+          description: "Files you are about to change, one per line or comma separated, relative or absolute. Matched to decision scopes and to file guards recorded on decisions."
         issueKey:
           title: Issue key
           type: string

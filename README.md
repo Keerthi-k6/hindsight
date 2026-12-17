@@ -20,6 +20,11 @@ Conflict detection is deterministic and explainable (no LLM): scope index lookup
 - **Rejected alternatives** — what was considered and why it lost, shown in warnings and agent answers so nobody re-proposes a dead option.
 - **Review conditions** — "revisit when" free text (for example "after the Q3 load test") plus an optional review date. A decision past its review date is flagged "review due" in the panel and the admin table, marked `stale: true` for agents, and the check-conflicts guidance tells an agent to confirm the decision still holds.
 - **Prefill from the issue** — the panel's record form starts from the issue's summary and description, so recording a decision from a ticket is a review-and-save, not a blank form.
+- **Guards** — a decision can name the files or identifiers it protects. They are matched against the file paths an agent passes to `check-conflicts`.
+- **Scope inheritance** — a decision on `payments` also applies to `payments/checkout`, and `list-decisions` on a scope also returns decisions recorded on its parent scopes.
+- **Rejected options are matched** — a ticket that proposes an option a decision already rejected is flagged, citing why it lost.
+
+`check-conflicts` returns a structured `verdict` (`clear`, `review` or `block`) and `nextActions`, so an agent can decide whether to proceed, confirm with the owner or stop. Callers pass `filePaths`, `scope`, a change description or an issue key; `scope` and the change description are optional when `filePaths` is given.
 
 ## Layout
 
@@ -106,7 +111,7 @@ claude mcp add --transport http hindsight https://mcp.atlassian.com/forge/<APP_U
 
 ## Design notes and deviations
 
-- **Owner name**: the app requests only `read:jira-work` and `storage:app`, which cannot read user profiles. The forms take an owner name field. If it is blank the app tries `/rest/api/3/myself` and falls back to the account id. Add `read:jira-user` to the manifest scopes if you want names filled automatically (then `forge install --upgrade`).
+- **Owner name**: the app requests three scopes, `read:jira-work`, `read:jira-user` and `storage:app`, and no write scope. The forms take an owner name field. If it is blank the app tries `/rest/api/3/myself` and falls back to the account id.
 - **Scope fallback**: scope is the first component, then a `scope:<name>` label. There is no custom field, since that needs per-site configuration.
 - **No `type: module`**: Forge's webpack bundler treats typeless packages like the official templates, which keeps default imports from `@forge/resolver`, `@forge/api` and `@forge/react` working.
 - **Action inputs are flat**: evidence is `evidenceUrl` plus `evidenceLabel` and keywords are a comma-separated string, because action inputs are primitive types.

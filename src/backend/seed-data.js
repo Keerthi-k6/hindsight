@@ -21,6 +21,7 @@ export const SEED_DECISIONS = [
       { option: 'Circuit breaker alone', reason: 'breaker opens after 5s; blips shorter than that still need retries' },
     ],
     reviewWhen: 'after the Q3 load test',
+    guards: ['**/retry/**', 'RetryPolicy'],
     reviewBy: '2026-06-30',
     createdAt: '2026-03-14T10:00:00.000Z',
   },
@@ -37,6 +38,7 @@ export const SEED_DECISIONS = [
       { option: 'DynamoDB', reason: 'no relational joins; order reconciliation would move to app code' },
     ],
     reviewWhen: 'when order volume exceeds 5x the Mar 2026 peak',
+    guards: ['**/migrations/**'],
     createdAt: '2026-01-20T09:30:00.000Z',
   },
   {
