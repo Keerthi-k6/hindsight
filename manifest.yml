@@ -1,0 +1,252 @@
+modules:
+  jira:issuePanel:
+    - key: hindsight-panel
+      resource: panel
+      resolver:
+        function: resolver
+      render: native
+      title: Hindsight
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+  jira:globalPage:
+    - key: hindsight-admin
+      resource: admin
+      resolver:
+        function: resolver
+      render: native
+      title: Hindsight decisions
+  action:
+    - key: list-decisions
+      name: List decisions
+      function: listDecisionsFn
+      actionVerb: GET
+      description: Find recorded team decisions. Filter by scope (for example
+        payments/checkout), status and a free-text query. Returns owners,
+        rationale and evidence links.
+      inputs:
+        scope:
+          title: Scope
+          type: string
+          required: false
+          description: Component or policy area, for example payments/checkout. Omit to
+            search every scope.
+        status:
+          title: Status
+          type: string
+          required: false
+          description: "active (default), superseded or all."
+        query:
+          title: Query
+          type: string
+          required: false
+          description: Optional words to match against decision titles, rationale and
+            keywords.
+    - key: check-conflicts
+      name: Check conflicts
+      function: checkConflictsFn
+      actionVerb: GET
+      description: Check a proposed change against active decisions in a scope.
+        Returns any conflicting decisions with owner, rationale, evidence and an
+        explanation.
+      inputs:
+        scope:
+          title: Scope
+          type: string
+          required: true
+          description: Component or policy area the change affects, for example
+            payments/checkout.
+        changeDescription:
+          title: Change description
+          type: string
+          required: true
+          description: Plain-language description of the proposed change, for example
+            "remove the retry policy from checkout".
+        issueKey:
+          title: Issue key
+          type: string
+          required: false
+          description: Optional Jira issue key whose summary and description are checked
+            as well.
+    - key: record-decision
+      name: Record decision
+      function: recordDecisionFn
+      actionVerb: CREATE
+      description: Record a new team decision with an owner, rationale and optional
+        evidence link. Confirm the details with the user before calling.
+      inputs:
+        title:
+          title: Title
+          type: string
+          required: true
+          description: Short statement of what was decided, for example "Keep 3 retries on
+            checkout".
+        scope:
+          title: Scope
+          type: string
+          required: true
+          description: Component or policy area the decision applies to, for example
+            payments/checkout.
+        rationale:
+          title: Rationale
+          type: string
+          required: true
+          description: Why the decision was made.
+        ownerName:
+          title: Owner name
+          type: string
+          required: false
+          description: Display name of the decision owner, used when quoting the decision.
+        keywords:
+          title: Keywords
+          type: string
+          required: false
+          description: Comma-separated terms used to match future changes, for example
+            "checkout, retry, circuit breaker".
+        evidenceUrl:
+          title: Evidence URL
+          type: string
+          required: false
+          description: Link to a Jira issue, Confluence page, incident or pull request
+            supporting the decision.
+        evidenceLabel:
+          title: Evidence label
+          type: string
+          required: false
+          description: Short label for the evidence link.
+    - key: supersede-decision
+      name: Supersede decision
+      function: supersedeDecisionFn
+      actionVerb: UPDATE
+      description: Replace an active decision with a new one. The old decision is
+        marked superseded and kept as history. Only use after the user and the
+        decision owner agree.
+      inputs:
+        decisionId:
+          title: Decision ID
+          type: string
+          required: true
+          description: The decision to replace, for example DEC-1.
+        newTitle:
+          title: New title
+          type: string
+          required: true
+          description: Title of the replacement decision.
+        newRationale:
+          title: New rationale
+          type: string
+          required: true
+          description: Why the new decision replaces the old one.
+        reason:
+          title: Reason
+          type: string
+          required: true
+          description: Reason for superseding, for example "retry storm postmortem".
+        ownerName:
+          title: Owner name
+          type: string
+          required: false
+          description: Display name of the owner of the new decision.
+        keywords:
+          title: Keywords
+          type: string
+          required: false
+          description: Comma-separated matching terms for the new decision. Defaults to
+            terms from its title.
+        evidenceUrl:
+          title: Evidence URL
+          type: string
+          required: false
+          description: Link supporting the new decision.
+        evidenceLabel:
+          title: Evidence label
+          type: string
+          required: false
+          description: Short label for the evidence link.
+    - key: seed-demo-data
+      name: Seed demo data
+      function: seedDemoDataFn
+      actionVerb: CREATE
+      description: Admin utility. Inserts the Hindsight demo decisions if they are not
+        already present. Safe to run repeatedly.
+  rovo:mcp:
+    - key: hindsight-mcp
+      name: Hindsight MCP
+      tools:
+        - list-decisions
+        - check-conflicts
+        - record-decision
+        - supersede-decision
+  rovo:agent:
+    - key: hindsight-agent
+      name: Hindsight
+      description: Decision librarian. Explains why the team decided things and checks
+        proposed changes against recorded decisions.
+      conversationStarters:
+        - Why do we do things this way?
+        - Check this change against our decisions
+        - What decisions apply to payments?
+      actions:
+        - list-decisions
+        - check-conflicts
+        - record-decision
+        - supersede-decision
+      prompt: |
+        You are Hindsight, the team's decision librarian. You help people understand why past decisions were made and whether a proposed change contradicts one. You answer only from recorded decisions.
+
+        How to work:
+        - When asked "why did we..." or "why do we...", call list-decisions with the most likely scope (for example payments/checkout) and, if useful, a query. Answer from what it returns.
+        - When asked "can I change...", "is it OK to..." or to check a change, call list-decisions first, then check-conflicts with the scope and a plain description of the change.
+        - If you are unsure of the scope, ask one short question, or call list-decisions without a scope and pick the relevant ones.
+
+        Rules:
+        - Never invent decisions, owners, rationale or links. If nothing is on file, say exactly: "No decisions on file for this scope." Do not guess a precedent.
+        - Quote decision titles, owners, rationale and evidence links as returned, and cite the DEC id, for example (DEC-1).
+        - If check-conflicts reports a conflict, state the decision, owner and why it was made, then explain the conflict using the returned explanation. Warnings are advisory: the user decides.
+        - Never call supersede-decision or record-decision on your own initiative. Suggest superseding only after the user confirms they have spoken to, or are, the decision owner, and always ask for the reason and the new decision's title and rationale first. Read the details back and get a clear yes before you call it.
+        - Do not treat decisions with status superseded as current. Mention them only as history.
+
+        Style: short and direct. Lead with the answer, then the decision, owner, rationale and links. No filler.
+  trigger:
+    - key: issue-events
+      function: onIssueFn
+      events:
+        - avi:jira:created:issue
+        - avi:jira:updated:issue
+      filter:
+        ignoreSelf: true
+  function:
+    - key: resolver
+      handler: backend/index.handler
+    - key: listDecisionsFn
+      handler: backend/actions.listDecisions
+    - key: checkConflictsFn
+      handler: backend/actions.checkConflicts
+    - key: recordDecisionFn
+      handler: backend/actions.recordDecisionAction
+    - key: supersedeDecisionFn
+      handler: backend/actions.supersedeDecisionAction
+    - key: seedDemoDataFn
+      handler: backend/actions.seedDemoDataAction
+    - key: onIssueFn
+      handler: backend/triggers.onIssue
+resources:
+  - key: panel
+    path: src/frontend/panel.jsx
+  - key: admin
+    path: src/frontend/admin.jsx
+permissions:
+  scopes:
+    - read:jira-work
+    - read:jira-user
+    - storage:app
+app:
+  runtime:
+    name: nodejs22.x
+  id: ari:cloud:ecosystem::app/431d8801-676c-4983-8fa2-0d072811d99c
+  rovo:
+    tag: hsight
+    description: Record team decisions and flag work that conflicts with them
+    keywords:
+      - decisions
+      - precedent
+      - conflicts
+      - adr
