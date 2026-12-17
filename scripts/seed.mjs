@@ -17,7 +17,7 @@
  *   npm run seed:dry -- --json  print the seed decisions as JSON only
  */
 import { createEngine } from '../src/backend/engine.js';
-import { SEED_DECISIONS } from '../src/backend/seed-data.js';
+import { DEMO_DECISIONS as SEED_DECISIONS } from '../src/backend/demo-story.js';
 
 if (process.argv.includes('--json')) {
   console.log(JSON.stringify(SEED_DECISIONS, null, 2));

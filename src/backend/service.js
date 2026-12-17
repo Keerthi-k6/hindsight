@@ -13,7 +13,7 @@ import {
   summarizeDecision,
   verdictAndNextActions,
 } from './match.js';
-import { SEED_DECISIONS } from './seed-data.js';
+import { DEMO_DECISIONS } from './demo-story.js';
 import { forgeStore } from './store.js';
 
 /**
@@ -202,7 +202,7 @@ export async function getAllDecisions() {
 }
 
 export async function seedDemoData() {
-  const { created, skipped } = await engine.seed(SEED_DECISIONS);
+  const { created, skipped } = await engine.seed(DEMO_DECISIONS);
   const message =
     created.length === 0
       ? 'Demo data already present. Nothing was inserted.'
@@ -213,7 +213,7 @@ export async function seedDemoData() {
 /** Wipe every decision on this site, then re-insert the demo set. Admin page only. */
 export async function resetDemoData() {
   const { deleted } = await engine.wipe();
-  const { created } = await engine.seed(SEED_DECISIONS);
+  const { created } = await engine.seed(DEMO_DECISIONS);
   return {
     ok: true,
     deleted,
