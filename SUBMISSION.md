@@ -9,21 +9,33 @@ Category: **Apps for Software Teams**. Bonus: **Best app with Atlassian MCP**.
 ## Demo data state before recording
 
 Reset demo data on the admin page (Apps → Hindsight decisions → Reset demo data,
-two clicks). After reset: DEC-1, DEC-2, DEC-3 active. DEC-1 carries rejected
-alternatives and a past review date, so the panel and agent answers show both
-new features without extra setup.
+two clicks). After reset the site holds a fictional data-platform story (all
+names, buckets and dates invented):
+
+- **DEC-1** Keep the data lake in two accounts: corp and commercial (2024). The
+  "why" was never written down; review is overdue; rejected option "Migrate corp
+  data into commercial" (too risky at petabyte scale then).
+- **DEC-2** Compute runs only in commercial; corp is read-only. Guarded on
+  `corp-lake`.
+- **DEC-3** Hide the account split behind a unified access layer (the interim
+  plan instead of migrating).
+- **DEC-4** No PII to third-party analytics.
+
+Prepare one Jira issue before recording: summary "Migrate corp data into
+commercial account", component `data/lake`. The supersede text is in
+`DEMO_NEW_DECISION` in `src/backend/demo-story.js`.
 
 ## Video script (target 3:30–4:30)
 
 | # | Beat | Time | On screen | Say / show |
 |---|---|---|---|---|
-| 1 | The problem | 0:00–0:30 | Slide or board with old tickets | "Six months ago your team decided something for a reason. Today that reason lives in a Slack thread nobody can find. Someone proposes the exact change that caused an outage — and nothing warns them." |
-| 2 | Record a decision | 0:30–1:15 | Jira issue, Hindsight panel | Open KAN-4 (component `payments/checkout`). Show the record form prefilled from the issue. Point out rejected alternatives and the review date fields while filling them. Save. |
-| 3 | The moment of conflict | 1:15–2:00 | Same issue | The panel shows a high-confidence conflict: DEC-1, Maria Chen, INC-17 rationale, evidence links, and the "review due" flag. Read the explanation text out loud. |
-| 4 | The agent sees it too | 2:00–3:00 | Terminal, Claude Code | `claude mcp add --transport http hindsight https://mcp.atlassian.com/forge/<uuid>` (one line, can be pre-run). Prompt: "I want to remove the retry policy from checkout." Show the tool call, this time passing the file paths it is about to change, and the block verdict with next actions, citing DEC-1, owner, rationale, rejected alternatives, review status. Note the agent refuses to proceed silently. Then a ticket that proposes a rejected alternative is flagged with the reason it lost. |
-| 5 | Negative control | 3:00–3:30 | Terminal | Same prompt with scope `search`: "No decisions on file for this scope." One line on why scoping matters. |
-| 6 | Supersede, keep history | 3:30–4:15 | Panel + admin page | Supersede DEC-1: "0 retries on checkout, rely on circuit breaker", reason "Retry storm postmortem". Show DEC-1 greyed as history with supersededBy, DEC-4 active. Admin table shows the Review column and superseded rows. |
-| 7 | Close | 4:15–4:30 | Admin page or install link | "Hindsight: know why, before you change it. Install, record your first decision, and your team stops relitigating its own history." |
+| 1 | The problem | 0:00–0:30 | Admin page, DEC-1 | "Two years ago our data team split the lake across two cloud accounts. Today everyone asks why — and nobody knows. The people who decided moved on; the reasoning lived in meetings. So the same debate starts again from zero." |
+| 2 | The agent gets stopped | 0:30–1:15 | Terminal, Claude Code | Prompt: "Write the curated output tables into the corp-lake gold bucket." Show the agent call `check-conflicts` with the file path, get a **block** verdict citing DEC-2 (corp is read-only), the owner, and next actions. The agent stops and asks instead of writing. |
+| 3 | The old debate resurfaces | 1:15–2:00 | Jira issue, Hindsight panel | Open the prepared issue "Migrate corp data into commercial account". The panel flags it as a **rejected option** in DEC-1 with the 2024 reason ("too slow and risky at petabyte scale") and a **review due** flag. "The context is right here — including that it was meant to be revisited." |
+| 4 | Decide, and write it down this time | 2:00–3:00 | Panel | Supersede DEC-3 with "Consolidate into commercial: new buckets with the same layout, repoint compute roles". Reason: agent workflows need one account; a proof of concept showed only the compute roles change. Add the rejected alternatives (keep the access layer; re-layout corp data). Save. DEC-3 stays as history with the link to its replacement. |
+| 5 | The agent sees the new reality | 3:00–3:30 | Terminal | Prompt: "Why are we consolidating the lake?" The agent answers from `list-decisions`: the new decision, why, what was rejected, and the history it replaced. |
+| 6 | Negative control | 3:30–3:45 | Terminal | A change in an unrelated scope: "No decisions on file for this scope." Warnings only fire when there is something to know. |
+| 7 | Close | 3:45–4:15 | Admin page | "Two years from now, nobody has to ask why. Hindsight: know why before you change it." |
 
 Recording notes: browser at ~1280px width so the panel is visible; terminal
 font large; do the MCP auth before recording; reset demo data between takes.
@@ -37,15 +49,16 @@ the panel and through MCP — when proposed work conflicts.
 
 ### What it does
 
-Teams lose the "why" behind their code. The decision happened in a meeting or a
-PR thread; six months later a new ticket proposes the exact thing that caused
-the last outage, and nothing stops it.
+Teams lose the "why" behind their architecture. A data team splits its lake
+across two cloud accounts; two years later everyone asks why, nobody knows, and
+the same debate restarts from zero — while agents happily write into the
+account that was meant to be read-only.
 
 Hindsight is decision memory for Jira:
 
 - **Record** a decision where the work lives: an issue panel with owner,
   rationale, evidence links, rejected alternatives, and an optional review
-  condition ("revisit after the Q3 load test") or review date.
+  condition ("revisit when agent workloads make two accounts a blocker") or review date.
 - **Warn** at the moment it matters: when an issue is created or updated, the
   panel surfaces any active decision it conflicts with, at a confidence level,
   with a plain-English explanation and the owner to talk to.
@@ -57,8 +70,8 @@ Hindsight is decision memory for Jira:
   agent refused to supersede a decision without agreement — the guardrail comes
   from the app, the judgment stays with the team.
 - **Supersede, never delete**: replacing a decision keeps the old one as
-  history, so the replacement can be traced to its reason ("retry storm
-  postmortem"), and decisions past their review date are flagged for a
+  history, so the replacement can be traced to its reason ("agent workflows
+  need one account"), and decisions past their review date are flagged for a
   revisit.
 
 Conflict detection is deterministic and explainable — scope lookup, keyword and
@@ -72,16 +85,16 @@ Forge UI Kit (`@forge/react`) for the panel and admin page, `@forge/resolver`
 into a shared service layer, `@forge/kvs` for storage (records, per-scope
 indexes, an ID counter), a `rovo:mcp` module exposing four tools, and a trigger
 that runs a conflict check on issue events. The matching engine is pure,
-deterministic and unit-tested (53 tests). Storage keys are encoded so scopes
-like `payments/checkout` are valid KVS keys.
+deterministic and unit-tested (111 tests). Storage keys are encoded so scopes
+like `data/lake/access` are valid KVS keys.
 
 ### Installation
 
 1. Open the install link (below) and grant access to your Jira site.
 2. Open any issue and add the Hindsight panel to the issue layout (or use the
    grid icon to show it).
-3. Apps → Hindsight decisions → **Seed demo data** to try it with sample
-   decisions.
+3. Apps → Hindsight decisions → **Seed demo data** to load a sample
+   data-platform story (fictional).
 4. Optional, for the MCP experience: a site admin enables the app's tools under
    Atlassian Administration → Apps → Sites → (site) → Connected apps, then:
    `claude mcp add --transport http hindsight https://mcp.atlassian.com/forge/431d8801-676c-4983-8fa2-0d072811d99c`

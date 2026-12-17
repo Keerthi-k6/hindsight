@@ -86,7 +86,7 @@ Two ways, both idempotent (existing decisions are skipped):
 1. In Jira open Apps, then **Hindsight decisions**, then **Seed demo data**.
 2. The `seed-demo-data` action module runs the same code (it is not exposed to the agent or MCP, so `forge lint` shows a warning that no Rovo module references it).
 
-Seeded decisions: DEC-1 "Keep 3 retries on checkout" (`payments/checkout`, Maria Chen, INC-17 and ADR-42 evidence), DEC-2 "Use Postgres for transactional data" (`data/storage`), DEC-3 "No PII to third-party analytics" (`analytics`). Evidence links point at `example.atlassian.net`; edit `src/backend/seed-data.js` for real URLs before recording the demo.
+Seeded decisions tell a fictional data-platform story (names, buckets and dates are invented): DEC-1 "Keep the data lake in two accounts: corp and commercial" (`data/lake`, reasoning never written down, review overdue), DEC-2 "Compute runs only in commercial; corp is read-only" (`data/lake/access`, guarded on `corp-lake`), DEC-3 "Hide the account split behind a unified access layer" (`data/lake/access`), DEC-4 "No PII to third-party analytics" (`analytics`). Edit `src/backend/demo-story.js` to change the story. Tests use the separate fixtures in `src/backend/seed-data.js`.
 
 ## Connect Claude Code (MCP)
 
@@ -98,16 +98,11 @@ Seeded decisions: DEC-1 "Keep 3 retries on checkout" (`payments/checkout`, Maria
 claude mcp add --transport http hindsight https://mcp.atlassian.com/forge/<APP_UUID>
 ```
 
-4. Authenticate through the OAuth prompt, then ask Claude Code "remove the retry policy from checkout". It should call `check-conflicts` with scope `payments/checkout`.
+4. Authenticate through the OAuth prompt, then ask Claude Code "write the curated output tables into the corp-lake gold bucket". It should call `check-conflicts` and get a `block` verdict citing DEC-2.
 
 ## Demo script quick reference
 
-1. Problem framing (30s): decisions get buried, history repeats.
-2. Record (60s): on an issue with component `payments/checkout`, open the panel, **Record a decision**: "Keep 3 retries on checkout", owner Maria, rationale INC-17, evidence link. (Or show it already seeded.)
-3. The moment (90s): in Claude Code, "remove the retry policy from checkout". Expect a high-confidence conflict citing DEC-1, Maria, March, INC-17.
-4. Negative control (60s): same change, scope `search`. Expect "No decisions on file for this scope." (In the panel, type `search` in the Scope field and press **Check scope**.)
-5. Supersede (60s): **Supersede** on DEC-1 with "0 retries on checkout, rely on circuit breaker", reason "Retry storm postmortem". DEC-1 becomes superseded, DEC-4 is active, history is intact (see the admin page).
-6. Ask why: in Rovo chat, "Why do we retry 3 times on checkout?"
+The full script is in `SUBMISSION.md`. In short: an agent is blocked from writing into the read-only corp account (DEC-2); an issue proposing "Migrate corp data into commercial account" is flagged as a rejected option in DEC-1 with its overdue review; the team supersedes DEC-3 with the consolidation decision, and the old one stays as history.
 
 ## Design notes and deviations
 
