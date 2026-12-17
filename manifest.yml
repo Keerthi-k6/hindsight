@@ -101,6 +101,23 @@ modules:
           required: false
           description: Comma-separated terms used to match future changes, for example
             "checkout, retry, circuit breaker".
+        alternatives:
+          title: Rejected alternatives
+          type: string
+          required: false
+          description: 'Options that were rejected and why, one per line as "option: reason". Shown in warnings so nobody re-proposes them.'
+        reviewWhen:
+          title: Revisit when
+          type: string
+          required: false
+          description: Condition that should trigger a revisit of this decision,
+            for example "after the Q3 audit".
+        reviewBy:
+          title: Review by
+          type: string
+          required: false
+          description: Optional review date, format YYYY-MM-DD. Decisions past this
+            date are flagged for review.
         evidenceUrl:
           title: Evidence URL
           type: string
@@ -151,16 +168,27 @@ modules:
           required: false
           description: Comma-separated matching terms for the new decision. Defaults to
             terms from its title.
+        alternatives:
+          title: Rejected alternatives
+          type: string
+          required: false
+          description: 'Options rejected this time and why, one per line as "option: reason".'
+        reviewWhen:
+          title: Revisit when
+          type: string
+          required: false
+          description: Condition that should trigger a revisit of the new decision.
+        reviewBy:
+          title: Review by
+          type: string
+          required: false
+          description: Optional review date, format YYYY-MM-DD.
         evidenceUrl:
           title: Evidence URL
           type: string
           required: false
-          description: Link supporting the new decision.
-        evidenceLabel:
-          title: Evidence label
-          type: string
-          required: false
-          description: Short label for the evidence link.
+          description: Link supporting the new decision. The URL itself is used as the
+            label.
     - key: seed-demo-data
       name: Seed demo data
       function: seedDemoDataFn

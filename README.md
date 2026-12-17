@@ -15,6 +15,12 @@ Know why, before you change it. Hindsight is a Forge app for Jira that records t
 
 Conflict detection is deterministic and explainable (no LLM): scope index lookup, then keyword and title-term overlap, then a direction heuristic (remove/change vs keep/use, or add vs "no/never"). Rules live in `src/backend/match.js`.
 
+### Decisions carry more than a rationale
+
+- **Rejected alternatives** — what was considered and why it lost, shown in warnings and agent answers so nobody re-proposes a dead option.
+- **Review conditions** — "revisit when" free text (for example "after the Q3 load test") plus an optional review date. A decision past its review date is flagged "review due" in the panel and the admin table, marked `stale: true` for agents, and the check-conflicts guidance tells an agent to confirm the decision still holds.
+- **Prefill from the issue** — the panel's record form starts from the issue's summary and description, so recording a decision from a ticket is a review-and-save, not a blank form.
+
 ## Layout
 
 ```

@@ -61,15 +61,33 @@ function EvidenceLinks({ evidence }) {
 }
 
 function DecisionDetails({ decision }) {
+  const stale = decision.status === 'active' && decision.reviewBy && decision.reviewBy <= new Date().toISOString().slice(0, 10);
   return (
     <Stack space="space.075">
       <Inline space="space.100" alignBlock="center" shouldWrap>
         <Lozenge appearance={decision.status === 'active' ? 'success' : 'default'}>{decision.status}</Lozenge>
+        {stale && <Lozenge appearance="warning" isBold>review due</Lozenge>}
         <Text>
           {decision.owner.displayName}, {formatDate(decision.createdAt)}
         </Text>
       </Inline>
+      {stale && (
+        <Text>
+          {`This decision was set for review by ${decision.reviewBy}. Confirm it still holds with ${decision.owner.displayName}.`}
+        </Text>
+      )}
+      {decision.reviewWhen && !stale && <Text>{`Revisit when: ${decision.reviewWhen}`}</Text>}
       <Text>{excerpt(decision.rationale)}</Text>
+      {decision.alternatives?.length > 0 && (
+        <Stack space="space.025">
+          <Text weight="medium">Rejected alternatives</Text>
+          {decision.alternatives.map((a) => (
+            <Text key={a.option}>
+              {a.reason ? `${a.option} — ${a.reason}` : a.option}
+            </Text>
+          ))}
+        </Stack>
+      )}
       <EvidenceLinks evidence={decision.evidence} />
     </Stack>
   );
@@ -118,8 +136,15 @@ function ContextCard({ entry, onSupersede }) {
   );
 }
 
-function RecordForm({ scope, accountId, onDone, onCancel }) {
-  const { handleSubmit, register, getFieldId, formState } = useForm({ defaultValues: { scope } });
+function RecordForm({ scope, accountId, issue, onDone, onCancel }) {
+  // Prefill from the issue so recording a decision is a review-and-save, not
+  // a blank form. Everything stays editable before saving.
+  const prefillTitle = issue && !issue.isMock ? issue.summary || '' : '';
+  const prefillRationale =
+    issue && !issue.isMock && issue.description ? `${issue.description}\n\n(Add: why was this decided?)` : '';
+  const { handleSubmit, register, getFieldId, formState } = useForm({
+    defaultValues: { scope, title: prefillTitle, rationale: prefillRationale },
+  });
   const [rows, setRows] = useState(1);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -137,6 +162,9 @@ function RecordForm({ scope, accountId, onDone, onCancel }) {
       rationale: values.rationale,
       ownerName: values.ownerName,
       keywords: values.keywords,
+      alternatives: values.alternatives,
+      reviewWhen: values.reviewWhen,
+      reviewBy: values.reviewBy,
       evidence,
     });
     setBusy(false);
@@ -181,6 +209,12 @@ function RecordForm({ scope, accountId, onDone, onCancel }) {
           <Textfield {...register('ownerName')} placeholder="Maria Chen" />
           <Label labelFor={getFieldId('keywords')}>Keywords (comma separated)</Label>
           <Textfield {...register('keywords')} placeholder="checkout, retry, circuit breaker" />
+          <Label labelFor={getFieldId('alternatives')}>Rejected alternatives (one per line: option — why rejected)</Label>
+          <TextArea {...register('alternatives')} placeholder={'Circuit breaker alone — did not cover gateway blips\nQueue and retry — adds stale-order risk'} />
+          <Label labelFor={getFieldId('reviewWhen')}>Revisit when (optional condition)</Label>
+          <Textfield {...register('reviewWhen')} placeholder="after the Q3 audit, or when traffic exceeds 5k req/s" />
+          <Label labelFor={getFieldId('reviewBy')}>Review by (optional date, YYYY-MM-DD)</Label>
+          <Textfield {...register('reviewBy')} placeholder="2026-09-30" />
           {evidenceRows}
           {rows < MAX_EVIDENCE_ROWS && (
             <Inline>
@@ -218,6 +252,9 @@ function SupersedeForm({ decision, onDone, onCancel }) {
       newRationale: values.newRationale,
       reason: values.reason,
       ownerName: values.ownerName,
+      alternatives: values.alternatives,
+      reviewWhen: values.reviewWhen,
+      reviewBy: values.reviewBy,
     });
     setBusy(false);
     if (res?.ok) onDone(res.message);
@@ -240,6 +277,12 @@ function SupersedeForm({ decision, onDone, onCancel }) {
           <Label labelFor={getFieldId('reason')}>Reason for superseding</Label>
           <TextArea {...register('reason', { required: true })} placeholder="Retry storm postmortem" />
           {errors.reason && <ErrorMessage>A reason is required.</ErrorMessage>}
+          <Label labelFor={getFieldId('alternatives')}>Rejected alternatives (one per line: option — why rejected)</Label>
+          <TextArea {...register('alternatives')} />
+          <Label labelFor={getFieldId('reviewWhen')}>Revisit when (optional condition)</Label>
+          <Textfield {...register('reviewWhen')} />
+          <Label labelFor={getFieldId('reviewBy')}>Review by (optional date, YYYY-MM-DD)</Label>
+          <Textfield {...register('reviewBy')} placeholder="2026-09-30" />
           <Label labelFor={getFieldId('ownerName')}>Your name (owner of the new decision)</Label>
           <Textfield {...register('ownerName')} />
           {error && <ErrorMessage>{error}</ErrorMessage>}
@@ -378,6 +421,7 @@ function App() {
         <RecordForm
           scope={scopeInput}
           accountId={issue?.accountId ?? ''}
+          issue={issue}
           onDone={afterChange}
           onCancel={() => setShowRecord(false)}
         />

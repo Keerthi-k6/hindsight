@@ -1,6 +1,16 @@
 import api, { route } from '@forge/api';
 import { createEngine } from './engine.js';
-import { adfToText, deriveScope, supersededHistory, evidenceFromFlat, normalizeScope, sanitizeEvidence, summarizeDecision } from './match.js';
+import {
+  adfToText,
+  deriveScope,
+  supersededHistory,
+  evidenceFromFlat,
+  freshness,
+  normalizeScope,
+  reviewWhenPhrase,
+  sanitizeEvidence,
+  summarizeDecision,
+} from './match.js';
 import { SEED_DECISIONS } from './seed-data.js';
 import { forgeStore } from './store.js';
 
@@ -93,6 +103,7 @@ function evidenceFromPayload(payload) {
 }
 
 function flattenEntry({ decision, verdict }) {
+  const review = reviewWhenPhrase(decision);
   return {
     decisionId: decision.id,
     title: decision.title,
@@ -100,9 +111,13 @@ function flattenEntry({ decision, verdict }) {
     owner: decision.owner?.displayName,
     rationale: decision.rationale,
     evidence: decision.evidence,
+    alternatives: decision.alternatives ?? [],
     confidence: verdict.confidence,
     matchedKeywords: verdict.matchedKeywords,
     explanation: verdict.explanation,
+    ...(review ? { reviewWhen: decision.reviewWhen } : {}),
+    ...(decision.reviewBy ? { reviewBy: decision.reviewBy } : {}),
+    ...(freshness(decision) === 'stale' ? { stale: true } : {}),
   };
 }
 
@@ -134,6 +149,9 @@ export async function recordDecision({ context, payload }) {
     rationale: payload?.rationale,
     evidence: evidenceFromPayload(payload),
     keywords: payload?.keywords,
+    alternatives: payload?.alternatives,
+    reviewWhen: payload?.reviewWhen,
+    reviewBy: payload?.reviewBy,
   });
   return { ok: true, decision, message: `Recorded ${decision.id}: '${decision.title}' for scope ${decision.scope}.` };
 }
@@ -149,6 +167,9 @@ export async function supersedeDecision({ context, payload }) {
     owner,
     evidence: evidenceFromPayload(payload),
     keywords: payload?.keywords,
+    alternatives: payload?.alternatives,
+    reviewWhen: payload?.reviewWhen,
+    reviewBy: payload?.reviewBy,
   });
   return {
     ok: true,
@@ -225,6 +246,10 @@ export async function actionListDecisions({ payload }) {
       supersededBy: d.supersededBy,
       rationale: d.rationale,
       evidence: d.evidence,
+      alternatives: d.alternatives ?? [],
+      ...(d.reviewWhen ? { reviewWhen: d.reviewWhen } : {}),
+      ...(d.reviewBy ? { reviewBy: d.reviewBy } : {}),
+      ...(freshness(d) === 'stale' ? { stale: true } : {}),
       summary: summarizeDecision(d),
     })),
     message: `${decisions.length} decision${decisions.length === 1 ? '' : 's'} found${scope ? ` for scope '${scope}'` : ''}.`,
@@ -253,6 +278,10 @@ export async function actionCheckConflicts({ payload }) {
   else if (conflicts.length > 0) {
     const top = conflicts[0];
     guidance = `Do not proceed silently. Raise this with ${top.owner} first. If the change is intended, record a replacement with supersede-decision on ${top.decisionId} and give a reason.`;
+    const staleList = result.conflicts.filter(({ decision }) => freshness(decision) === 'stale');
+    if (staleList.length > 0) {
+      guidance += ` Note: ${staleList.map((e) => `${e.decision.id} (review by ${e.decision.reviewBy})`).join(', ')} ${staleList.length === 1 ? 'is' : 'are'} past its review date, so confirm the decision still holds before relying on it.`;
+    }
   } else guidance = 'No conflicts detected. The change can proceed; mention the listed decisions as context if relevant.';
   // History matters to an agent: a clean check can simply mean the guard was replaced.
   const history = supersededHistory(await engine.listForScope(scope));

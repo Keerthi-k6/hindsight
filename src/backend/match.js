@@ -449,6 +449,42 @@ export function evaluateAll(decisions, text, scope) {
   return { scope: normalizeScope(scope), hasDecisions: true, conflicts, others, message };
 }
 
+/** Accept a date or a free-text condition, and keep it short. */
+export function sanitizeReviewWhen(value) {
+  const raw = String(value ?? '').trim();
+  if (!raw) return '';
+  return raw.slice(0, 200);
+}
+
+/** Accept an ISO date (YYYY-MM-DD) and normalize it; empty when unparseable. */
+export function sanitizeReviewByDate(value) {
+  const raw = String(value ?? '').trim();
+  if (!raw) return '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return '';
+  const d = new Date(`${raw}T00:00:00Z`);
+  return Number.isNaN(d.getTime()) ? '' : raw;
+}
+
+/**
+ * Freshness state of an active decision, comparing reviewBy (optional ISO date)
+ * against `now` (ISO timestamp). Superseded decisions are never stale: they
+ * are history and were deliberately replaced.
+ *   fresh  - no review date, or it has not arrived yet
+ *   stale  - the review date has passed
+ */
+export function freshness(decision, now = new Date().toISOString()) {
+  if (decision.status !== 'active') return 'fresh';
+  const by = decision.reviewBy || '';
+  if (!by) return 'fresh';
+  return by <= now.slice(0, 10) ? 'stale' : 'fresh';
+}
+
+/** Short human phrase for a review condition ("revisit after the Q3 audit"). */
+export function reviewWhenPhrase(decision) {
+  if (decision.reviewWhen) return `Revisit when: ${decision.reviewWhen}`;
+  return '';
+}
+
 /** Compact view of superseded decisions, so agents see that a guard was replaced. */
 export function supersededHistory(decisions) {
   return decisions
@@ -478,6 +514,28 @@ export function sanitizeEvidence(evidence) {
     out.push({ url, label });
   }
   return out;
+}
+
+/**
+ * Rejected alternatives: [{option, reason}] kept as-is when given, or parsed
+ * from a compact "option: reason" per-line string. Empty entries are dropped.
+ */
+export function parseAlternatives(input) {
+  const list = Array.isArray(input)
+    ? input
+    : String(input ?? '')
+        .split(/\n+/)
+        .map((line) => {
+          const i = line.indexOf(':');
+          return i === -1 ? { option: line, reason: '' } : { option: line.slice(0, i), reason: line.slice(i + 1) };
+        });
+  const out = [];
+  for (const a of list) {
+    const option = String(a?.option ?? '').trim();
+    if (!option) continue;
+    out.push({ option: option.slice(0, 120), reason: String(a?.reason ?? '').trim().slice(0, 300) });
+  }
+  return out.slice(0, 5);
 }
 
 /** Build the evidence array from flat fields (evidence1Url, evidence1Label, ...). */
@@ -510,6 +568,9 @@ export function buildDecisionRecord(input, id, now) {
     keywords: deriveKeywords(title, input.keywords),
     supersedes: input.supersedes ?? null,
     supersedeReason: input.supersedeReason ?? null,
+    alternatives: parseAlternatives(input.alternatives),
+    reviewWhen: sanitizeReviewWhen(input.reviewWhen),
+    reviewBy: sanitizeReviewByDate(input.reviewBy),
   };
 }
 
@@ -534,7 +595,12 @@ export function matchesQuery(decision, query) {
 export function summarizeDecision(decision) {
   const evidence = (decision.evidence ?? []).map((e) => `${e.label} (${e.url})`).join('; ');
   const status = decision.status === 'active' ? 'active' : `superseded by ${decision.supersededBy}`;
-  return `${decision.id} [${status}] '${decision.title}' - scope ${decision.scope}, owner ${decision.owner?.displayName}, ${formatMonthYear(decision.createdAt)}. Rationale: ${decision.rationale || 'not recorded'}${evidence ? `. Evidence: ${evidence}` : ''}.`;
+  const alts = (decision.alternatives ?? []).map((a) => `${a.option}${a.reason ? ` (${a.reason})` : ''}`).join('; ');
+  const review =
+    decision.reviewWhen || decision.reviewBy
+      ? `. Review when: ${decision.reviewWhen || decision.reviewBy}${decision.reviewBy ? ` (date ${decision.reviewBy})` : ''}`
+      : '';
+  return `${decision.id} [${status}] '${decision.title}' - scope ${decision.scope}, owner ${decision.owner?.displayName}, ${formatMonthYear(decision.createdAt)}. Rationale: ${decision.rationale || 'not recorded'}${alts ? `. Rejected: ${alts}` : ''}${evidence ? `. Evidence: ${evidence}` : ''}${review}.`;
 }
 
 // ---------------------------------------------------------------------------

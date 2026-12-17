@@ -19,6 +19,7 @@ const head = {
     { key: 'title', content: 'Title', isSortable: true },
     { key: 'scope', content: 'Scope', isSortable: true },
     { key: 'status', content: 'Status', isSortable: true },
+    { key: 'review', content: 'Review', isSortable: true },
     { key: 'owner', content: 'Owner', isSortable: true },
     { key: 'created', content: 'Created', isSortable: true },
   ],
@@ -29,7 +30,12 @@ function formatDate(iso) {
   return Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);
 }
 
+function isStale(d) {
+  return d.status === 'active' && d.reviewBy && d.reviewBy <= new Date().toISOString().slice(0, 10);
+}
+
 function toRow(d) {
+  const stale = isStale(d);
   return {
     key: d.id,
     cells: [
@@ -39,6 +45,14 @@ function toRow(d) {
       {
         key: `${d.id}-status`,
         content: <Lozenge appearance={d.status === 'active' ? 'success' : 'default'}>{d.status}</Lozenge>,
+      },
+      {
+        key: `${d.id}-review`,
+        content: stale ? (
+          <Lozenge appearance="warning" isBold>{`review due ${d.reviewBy}`}</Lozenge>
+        ) : (
+          d.reviewWhen || d.reviewBy || ''
+        ),
       },
       { key: `${d.id}-owner`, content: d.owner?.displayName ?? '' },
       { key: `${d.id}-created`, content: formatDate(d.createdAt) },

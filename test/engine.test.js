@@ -12,8 +12,11 @@ import {
   evaluateDecision,
   findDirectionVerbs,
   formatMonthYear,
+  freshness,
   normalizeScope,
+  parseAlternatives,
   parseKeywords,
+  reviewWhenPhrase,
   sanitizeEvidence,
   scoreOverlap,
   stem,
@@ -102,8 +105,9 @@ describe('decision lifecycle', () => {
       keywords: 'checkout, retry',
     });
     assert.deepEqual(Object.keys(d).sort(), [
-      'createdAt', 'evidence', 'id', 'keywords', 'owner', 'rationale', 'scope',
-      'status', 'supersedeReason', 'supersededAt', 'supersededBy', 'supersedes', 'title',
+      'alternatives', 'createdAt', 'evidence', 'id', 'keywords', 'owner', 'rationale',
+      'reviewBy', 'reviewWhen', 'scope', 'status', 'supersedeReason',
+      'supersededAt', 'supersededBy', 'supersedes', 'title',
     ]);
     assert.deepEqual(d.evidence, [
       { url: 'https://example.com/a', label: 'A' },
@@ -429,6 +433,85 @@ describe('storage keys', () => {
   it('keeps different scopes on different keys', () => {
     assert.notEqual(KEYS.index('payments/checkout'), KEYS.index('payments_checkout'));
     assert.notEqual(KEYS.index('a/b'), KEYS.index('a-b'));
+  });
+});
+
+/** Build a record through buildDecisionRecord without an engine/store. */
+async function buildRawDecision(input) {
+  const { buildDecisionRecord } = await import('../src/backend/match.js');
+  return buildDecisionRecord(
+    { title: input.title ?? 'Keep 3 retries on checkout', scope: 'payments/checkout', owner: MARIA, rationale: 'r', ...input },
+    'DEC-1',
+    '2026-03-14T10:00:00.000Z',
+  );
+}
+
+describe('rejected alternatives and review conditions', () => {
+  it('parses alternatives from a per-line string and caps the list', () => {
+    assert.deepEqual(parseAlternatives('MongoDB: drift in pilot\n DynamoDB \n\n: no reason\nplain option'), [
+      { option: 'MongoDB', reason: 'drift in pilot' },
+      { option: 'DynamoDB', reason: '' },
+      { option: 'plain option', reason: '' },
+    ]);
+    assert.deepEqual(parseAlternatives([{ option: 'A', reason: 'r' }, { option: '', reason: 'x' }]), [
+      { option: 'A', reason: 'r' },
+    ]);
+    assert.deepEqual(parseAlternatives(undefined), []);
+    assert.equal(parseAlternatives(Array.from({ length: 8 }, (_, i) => ({ option: `o${i}` }))).length, 5);
+  });
+
+  it('accepts well-formed review dates and stores conditions as text', async () => {
+    const { engine } = makeEngine();
+    const d = await engine.recordDecision({
+      title: 'Keep 3 retries on checkout',
+      scope: 'payments/checkout',
+      owner: MARIA,
+      rationale: 'INC-17',
+      alternatives: 'Circuit breaker alone: did not cover short blips',
+      reviewWhen: 'after the Q3 load test',
+      reviewBy: '2026-06-30',
+    });
+    assert.deepEqual(d.alternatives, [{ option: 'Circuit breaker alone', reason: 'did not cover short blips' }]);
+    assert.equal(d.reviewWhen, 'after the Q3 load test');
+    assert.equal(d.reviewBy, '2026-06-30');
+  });
+
+  it('drops malformed review dates and keeps old records readable without the new fields', async () => {
+    const d = await buildRawDecision({ reviewBy: '30/06/2026', reviewWhen: '   ' });
+    assert.equal(d.reviewBy, '');
+    assert.equal(d.reviewWhen, '');
+  });
+
+  it('freshness: past review date means stale, future or none means fresh, superseded is never stale', () => {
+    const base = { status: 'active' };
+    assert.equal(freshness({ ...base, reviewBy: '2026-01-01' }, '2026-12-17T00:00:00.000Z'), 'stale');
+    assert.equal(freshness({ ...base, reviewBy: '2027-01-01' }, '2026-12-17T00:00:00.000Z'), 'fresh');
+    assert.equal(freshness({ ...base }, '2026-12-17T00:00:00.000Z'), 'fresh');
+    assert.equal(freshness({ status: 'superseded', reviewBy: '2020-01-01' }, '2026-12-17T00:00:00.000Z'), 'fresh');
+  });
+
+  it('reviewWhenPhrase renders only when a condition exists', () => {
+    assert.equal(reviewWhenPhrase({ reviewWhen: 'after the audit' }), 'Revisit when: after the audit');
+    assert.equal(reviewWhenPhrase({}), '');
+  });
+
+  it('summarizeDecision includes rejected alternatives and review conditions for agents', async () => {
+    const { summarizeDecision } = await import('../src/backend/match.js');
+    const s = summarizeDecision({
+      id: 'DEC-1',
+      title: 'Keep 3 retries on checkout',
+      scope: 'payments/checkout',
+      status: 'active',
+      owner: MARIA,
+      createdAt: '2026-03-14T10:00:00.000Z',
+      rationale: 'INC-17',
+      alternatives: [{ option: 'Fail fast', reason: 'dropped orders' }],
+      reviewWhen: 'after the Q3 load test',
+      reviewBy: '2026-06-30',
+      evidence: [],
+    });
+    assert.match(s, /Rejected: Fail fast \(dropped orders\)/);
+    assert.match(s, /Review when: after the Q3 load test \(date 2026-06-30\)/);
   });
 });
 
